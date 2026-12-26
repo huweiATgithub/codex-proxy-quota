@@ -98,11 +98,11 @@ def expected():
         return {"usedPercent": used, "resetAtMs": reset, "observedAtMs": 1704067200123}
 
     rows = [
-        ("c1", "openai", "pro", week(18)),
-        ("c2", "openai", None, week(0, None)),
-        ("c3", "openai", "plus", None),
-        ("g1", "xai", "supergrok", week(37.5)),
-        ("g2", "xai", None, None),
+        ("c1", "openai", "Sample+c1@example.invalid", "pro", week(18)),
+        ("c2", "openai", None, None, week(0, None)),
+        ("c3", "openai", "Sample+c3@example.invalid", "plus", None),
+        ("g1", "xai", "Sample+g1@example.invalid", "supergrok", week(37.5)),
+        ("g2", "xai", None, None, None),
     ]
     return {
         "accounts": [
@@ -110,13 +110,14 @@ def expected():
                 id="acct_" + id,
                 provider=provider,
                 name="Sample " + id,
+                email=email,
                 plan=plan,
                 enabled=id != "c3",
                 credentialState="expired" if id == "c3" else "ready",
                 limitReached=id == "c2",
                 weekly=w,
             )
-            for id, provider, plan, w in rows
+            for id, provider, email, plan, w in rows
         ]
     }
 
@@ -133,7 +134,7 @@ def check(token, want):
     for actual, row in zip(got["accounts"], want["accounts"]):
         assert actual.keys() == row.keys()
         for field, value in row.items():
-            assert actual[field] == value, (row["id"], field)
+            assert actual[field] == value, field
     return elapsed
 
 
@@ -270,19 +271,14 @@ def inference(token, key):
     before = Mock.models
     request("/v1/responses", 401, token, data=prompt)
     assert Mock.models == before
+    # 目录写入数据库后，推理入口可能尚未加载该模型
     for _ in range(50):
-        if (
-            sql(
-                "SELECT count(*) FROM provider_account_model_catalogs m JOIN provider_accounts a ON a.id=m.account_id WHERE a.enabled AND a.authentication_kind='api_key'"
-            )
-            == "1"
-        ):
+        _, catalog = request("/v1/models", 200, key)
+        if any(m["id"] == "gpt-5.4" for m in json.loads(catalog)["data"]):
             break
         time.sleep(0.05)
     else:
         raise RuntimeError("local model catalogue missing")
-    _, catalog = request("/v1/models", 200, key)
-    assert any(m["id"] == "gpt-5.4" for m in json.loads(catalog)["data"])
     _, body = request("/v1/responses", 200, key, data=prompt)
     assert Mock.models == before + 1 and json.loads(body)["id"] == "resp_sample"
     denied(key)
@@ -319,12 +315,22 @@ def run():
         assert json.loads(request(PATH + "?refresh=true", 200, current)[1]) == want
         measure("hit", [check(current, want) for _ in range(30)], 0)
 
-    sql("""UPDATE provider_accounts SET provider_quota_json =
-           jsonb_set(provider_quota_json, '{rate_limit,secondary_window,used_percent}', '22')
-           WHERE id='acct_c1'""")
+    # 在缓存有效期内替换宿主观测。Grok 新旧账期都已过期，仍应按原始时间返回。
+    sql("""
+        UPDATE provider_accounts SET provider_quota_json =
+            jsonb_set(provider_quota_json, '{rate_limit,secondary_window,used_percent}', '22')
+            WHERE id='acct_c1';
+        UPDATE provider_accounts SET email = null, quota_observed_at = '2024-01-16 11:59:29.456+00',
+            provider_quota_json = '{"config":{"creditUsagePercent":1,"currentPeriod":{
+                "type":"USAGE_PERIOD_TYPE_WEEKLY","start":"2024-01-15T00:00:00Z","end":"2024-01-22T00:00:00Z"}}}'
+            WHERE id='acct_g1';
+    """)
     check(current, want)
     time.sleep(5.1)
     want["accounts"][0]["weekly"]["usedPercent"] = 22
+    want["accounts"][3].update(
+        email=None, weekly={"usedPercent": 1, "resetAtMs": 1705881600000, "observedAtMs": 1705406369456}
+    )
     barrier = threading.Barrier(12)
 
     def simultaneous(_):

@@ -4,16 +4,16 @@
 
 ## 安装与配置
 
-1. 在 Linux x86_64 宿主上使用 `dist/packages/huwei.weekly-quota-0.1.0-x86_64-unknown-linux-gnu.tar.gz`。随包的二进制需要 glibc 2.34 或更新版本。在插件项目根目录校验文件。
+1. 在 Linux x86_64 宿主上使用 `dist/packages/huwei.weekly-quota-0.2.0-x86_64-unknown-linux-gnu.tar.gz`。随包的二进制需要 glibc 2.34 或更新版本。在插件项目根目录校验文件。
 
    ```sh
-   (cd dist/packages && sha256sum -c huwei.weekly-quota-0.1.0-x86_64-unknown-linux-gnu.tar.gz.sha256)
+   (cd dist/packages && sha256sum -c huwei.weekly-quota-0.2.0-x86_64-unknown-linux-gnu.tar.gz.sha256)
    ```
 
 2. 在 CPR 的「插件管理」中选择安装、上传包并预检。核对发布者 `huwei`、名称「账号周额度快照」、版本、平台和摘要，确认来源后接受完整信任。插件进程与宿主使用相同的系统身份，宿主不提供安全沙箱。
 3. 首次安装会自动启用。保留唯一的 `http` 绑定、空范围和 `reject` 失败策略。检查路径只有 `/v1/accounts/weekly-quota`。普通配置保持 `{}`。尚未设置令牌时，启用中的接口返回 401。
 4. 在安全环境生成一个新令牌，例如在关闭终端录制和命令跟踪后运行 `openssl rand -hex 32 | sed 's/^/wq_/'`。格式为 `wq_` 加 64 个小写十六进制字符。将完整值填入插件「设置」的敏感字段「周额度专用只读令牌」并保存，确认实例正在运行。使用宿主管理 API 时只写 `secrets.readToken`，不得放进 `configuration`。
-5. 仅向获准读取全部账号的调用方提供令牌，远程调用使用 HTTPS。保持宿主原始请求转储关闭，避免代理记录认证头和响应正文。令牌不能复用管理员密码、登录会话或推理凭据。CPR 允许自定义 Client Key，切勿把此值另行注册为 Client Key。
+5. 令牌持有者可以读取全部账号的名称、邮箱和额度快照。仅向获准读取这些信息的调用方提供令牌，远程调用使用 HTTPS。保持宿主原始请求转储关闭，避免代理和调用方记录认证头或响应正文。令牌不能复用管理员密码、登录会话或推理凭据。CPR 允许自定义 Client Key，切勿把此值另行注册为 Client Key。
 
 轮换时生成新值并替换同一敏感字段。确认新配置已运行后，用新值验证 200、旧值验证 401。已在执行的请求可能继续使用原配置。设置留空会保留旧值，要撤销访问，请选择「清除」并保存。清除后保持实例启用即可继续返回 401。
 
@@ -43,6 +43,7 @@ Authorization: Bearer <插件专用只读令牌>
       "id": "acct_sample1",
       "provider": "openai",
       "name": "主力开发",
+      "email": "sample@example.invalid",
       "plan": "pro",
       "enabled": true,
       "credentialState": "ready",
@@ -57,6 +58,7 @@ Authorization: Bearer <插件专用只读令牌>
       "id": "acct_sample2",
       "provider": "xai",
       "name": "备用",
+      "email": null,
       "plan": null,
       "enabled": false,
       "credentialState": "expired",
@@ -67,10 +69,12 @@ Authorization: Bearer <插件专用只读令牌>
 }
 ```
 
-- 用稳定的 `id` 识别账号。列表顺序和可修改的 `name` 不作为身份。提供方为 `openai` 或 `xai`，`plan` 可以为 null。
+- 用稳定的 `id` 识别账号。列表顺序、`name` 和 `email` 都可能变化。提供方为 `openai` 或 `xai`，`plan` 可以为 null。
+- `name` 保留宿主设置的账号名称。`email` 原样返回宿主已保存的邮箱，缺失时显式返回 `null`。两个字段互不替代，调用方自行决定展示和回退方式。
 - `enabled` 和 `credentialState` 分别来自宿主的启用与凭据状态。`limitReached` 是宿主返回的账号级触顶标志，不能据此判断单个窗口是否耗尽或账号是否可用于推理。单个账号的额度回调失败时保留该账号，`limitReached` 和 `weekly` 都为 null。
 - 找不到主周窗口时 `weekly` 为 null。Codex 只选 `codex` 桶中宿主认定的周窗口（574560 至 635040 秒），不按主次槽位猜测。Grok 只选 `USAGE_PERIOD_TYPE_WEEKLY` 账期。5 小时、日、月和附加额度都不替代周额度。
-- 窗口存在时三个字段各自可为 null，表示未知。`usedPercent` 是已用百分比，支持小数。18 表示剩余 82%，0 表示已用为零。`resetAtMs` 和 `observedAtMs` 是 Unix 毫秒。已过重置时间的观测照原值返回，不能据此推断新周期用量。接口不提供订阅到期时间。
+- 窗口存在时三个字段各自可为 null，表示未知。`usedPercent` 是已用百分比，支持小数。18 表示剩余 82%，0 表示已用为零。接口不提供订阅到期时间。
+- `resetAtMs` 和 `observedAtMs` 是 Unix 毫秒，分别表示窗口重置时间和宿主观测时间。Grok 的重置时间来自周账期结束时间。已过重置时间的观测照原值返回，即使账号已启用且凭据为 `ready`，也不能据此推断新周期用量。
 - 每个插件进程将投影后的响应复用 5 秒，过期后的并发请求共用一次读取。缓存时间不会替代观测时间。账号和额度分次读取，期间宿主状态可能变化。调用方轮询无法使宿主更新观测。
 
 ## 构建与验证
@@ -101,7 +105,7 @@ scripts/package.sh
 
 ```bash
 tests/host.sh "$cpr/backend/target/debug/codex-proxy-rs" \
-  dist/packages/huwei.weekly-quota-0.1.0-x86_64-unknown-linux-gnu.tar.gz
+  dist/packages/huwei.weekly-quota-0.2.0-x86_64-unknown-linux-gnu.tar.gz
 ```
 
 [验收脚本](tests/host.sh) 在无外网、无对外端口的回环网络启动临时服务，结束时移除测试容器和匿名卷。仅[测试夹具](tests/accounts.sql)直接写入隔离数据库。插件从 `host.auth.list` 获取非秘密账号投影，逐账号调用 SDK 的 `quota_details`，不读原始凭据，不查询历史用量、预测或个人资料，也不刷新上游额度。

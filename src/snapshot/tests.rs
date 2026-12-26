@@ -68,7 +68,8 @@ fn only_account_fields_survive_missing_or_mismatched_observations() {
     let project = |details| {
         serde_json::to_value(Account::project(Provider::Xai, account.clone(), details)).unwrap()
     };
-    let mut expected = json!({"id":"acct_sample","provider":"xai","name":"Sample","plan":null,
+    let mut expected = json!({"id":"acct_sample","provider":"xai","name":"Sample",
+        "email":"sample@example.invalid","plan":null,
         "enabled":false,"credentialState":"expired","limitReached":null,"weekly":null});
     assert_eq!(project(None), expected);
     quota.account_id = "acct_other".into();

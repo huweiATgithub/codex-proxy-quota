@@ -1,10 +1,12 @@
 -- 只在 host.sh 的一次性测试库中写入模拟观测，时间保留到毫秒
 insert into provider_accounts
-    (id, upstream_user_id, provider_kind, name, plan_type, authentication_kind, provider_credentials_json,
+    (id, upstream_user_id, provider_kind, name, email, plan_type, authentication_kind, provider_credentials_json,
      has_refresh_token, access_token_expires_at, enabled, credential_state,
      provider_quota_json, quota_observed_at, credential_observed_at, created_at, updated_at,
      quota_access_state, quota_access_observed_at, quota_evidence)
-select 'acct_' || id, id, provider, 'Sample ' || id, plan, 'oauth',
+select 'acct_' || id, id, provider, 'Sample ' || id,
+       case when id in ('c1', 'c3', 'g1') then 'Sample+' || id || '@example.invalid' end,
+       plan, 'oauth',
        case when provider = 'xai' then
           '{"schema_version":2,"auth_method":"oauth","access_token":"sample","refresh_token":"sample","scopes":["openid"]}'::jsonb
        else

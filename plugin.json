@@ -4,7 +4,7 @@
   "name": "weekly-quota",
   "displayName": "账号周额度快照",
   "description": "只读查询 Codex 和 Grok 账号已有的周额度观测",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "UNLICENSED",
   "runtime": "trustedProcess",
   "main": "codex-proxy-quota",
