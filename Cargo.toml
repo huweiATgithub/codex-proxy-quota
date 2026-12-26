@@ -1,0 +1,20 @@
+[package]
+name = "codex-proxy-quota"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99.1"
+publish = false
+
+[dependencies]
+gateway-plugin-sdk = { git = "https://github.com/huweiATgithub/codex-proxy-rs", rev = "d0867b88f2a8688d489544b9d9b218e077a7d02a", features = ["io"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+subtle = "2.6"
+tokio = { version = "1", features = ["io-std", "macros", "rt", "sync", "time"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
+
+[profile.release]
+strip = true
+lto = "thin"
