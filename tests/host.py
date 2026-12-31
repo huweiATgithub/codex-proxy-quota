@@ -18,6 +18,7 @@ import threading
 import time
 
 PATH = "/v1/accounts/weekly-quota"
+FAST_PATH = "/v1/account-groups/fast-mode"
 ADMIN = secrets.token_hex(24)
 TOKEN = "wq_" + secrets.token_hex(32)
 COOKIE = ""
@@ -229,8 +230,9 @@ class Mock(BaseHTTPRequestHandler):
 
 
 def denied(token=None, cookie=""):
-    headers, body = request(PATH, 401, token, cookie=cookie)
-    assert body == b"" and headers["WWW-Authenticate"] == "Bearer"
+    for path in (PATH, FAST_PATH):
+        headers, body = request(path, 401, token, cookie=cookie)
+        assert body == b"" and headers["WWW-Authenticate"] == "Bearer"
 
 
 def isolation(token, key):
@@ -239,15 +241,69 @@ def isolation(token, key):
     denied(ADMIN)
     denied(cookie=COOKIE)
     denied("wq_" + secrets.token_hex(32))
-    for method in ("POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"):
-        headers, body = request(PATH, 405, token, method=method)
-        assert headers["Allow"] == "GET" and body == b""
+    for path in (PATH, FAST_PATH):
+        for method in ("POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"):
+            headers, body = request(path, 405, token, method=method)
+            assert headers["Allow"] == "GET" and body == b""
 
 
 def other_paths(token):
-    for path in (PATH + "/", PATH + "/more", PATH.replace("quota", "%71uota")):
-        request(path, 404, token)
-    assert request(PATH.upper(), 200, token)[1] == Path("web/index.html").read_bytes()
+    for path, encoded in (
+        (PATH, PATH.replace("quota", "%71uota")),
+        (FAST_PATH, FAST_PATH.replace("fast", "%66ast")),
+    ):
+        for variant in (path + "/", path + "/more", encoded):
+            request(variant, 404, token)
+        assert request(path.upper(), 200, token)[1] == Path("web/index.html").read_bytes()
+
+
+def check_groups(token, want):
+    start = time.perf_counter()
+    headers, body = request(FAST_PATH, 200, token)
+    elapsed = (time.perf_counter() - start) * 1000
+    assert headers.get_content_type() == "application/json"
+    assert headers["Cache-Control"] == "no-store"
+    got = json.loads(body)
+    assert list(got) == ["groups"]
+    assert sorted(got["groups"], key=lambda g: g["id"]) == sorted(want, key=lambda g: g["id"])
+    return elapsed
+
+
+def fast_modes(token, key):
+    # 保留初始分组，空库应返回空数组
+    want = [
+        {k: row[k] for k in ("id", "name", "enabled", "fastMode")}
+        for row in admin("account-groups?pageSize=200")["items"]
+    ]
+    check_groups(token, want)
+    fields = dict(name="主力组", description="仅管理端可见", color="#A855F780")
+    group_id = admin("account-groups/create", fields, 201)["id"]
+    group = dict(id=group_id, name=fields["name"], enabled=True, fastMode="default")
+    want.append(group)
+    check_groups(token, want)
+    for mode in ("enabled", "disabled", "ultrafast"):
+        admin("account-groups/update", dict(fields, id=group_id, fastMode=mode))
+        group["fastMode"] = mode
+        check_groups(token, want)
+
+    # 直接准备整页空分组，再用真实的停用操作发布新配置，验证跨页结果和停用组原档位
+    sql("""
+        insert into account_groups(id, name, color, created_at, updated_at)
+        select 'grp_' || lpad(to_hex(i), 32, '0'), 'Fixture ' || i, '#112233FF', now(), now()
+        from generate_series(1, 200) as i
+    """)
+    want.extend(
+        dict(id=f"grp_{i:032x}", name=f"Fixture {i}", enabled=True, fastMode="default") for i in range(1, 201)
+    )
+    admin("account-groups/disable", dict(id=group_id))
+    group["enabled"] = False
+    time.sleep(0.25)
+    reset()
+    check_groups(token, want)
+    assert Mock.requests == HTTPS.attempts == 0
+    reset()
+    isolation(token, key)
+    measure("group cache hit", [check_groups(token, want)], 0)
 
 
 def inference(token, key):
@@ -356,6 +412,7 @@ def run():
     denied(current)
     denied(key)
     check(new, want)
+    fast_modes(new, key)
     inference(new, key)
     configure(None)
     denied(new)
