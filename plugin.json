@@ -3,8 +3,8 @@
   "publisher": "huwei",
   "name": "weekly-quota",
   "displayName": "账号周额度快照",
-  "description": "只读查询 Codex 和 Grok 账号已有的周额度观测",
-  "version": "0.2.0",
+  "description": "只读查询 Codex 和 Grok 账号已有的周额度观测，以及所有账号分组的 Fast 策略",
+  "version": "0.3.0",
   "license": "UNLICENSED",
   "runtime": "trustedProcess",
   "main": "codex-proxy-quota",
@@ -15,7 +15,7 @@
       "stages": ["http"],
       "inputFormats": ["http"],
       "outputFormats": ["http"],
-      "httpPaths": ["/v1/accounts/weekly-quota"]
+      "httpPaths": ["/v1/accounts/weekly-quota", "/v1/account-groups/fast-mode"]
     }
   },
   "configurationSchema": {
@@ -24,7 +24,7 @@
     "properties": {
       "readToken": {
         "type": "string",
-        "title": "周额度专用只读令牌",
+        "title": "周额度和分组策略只读令牌",
         "description": "独立生成 wq_ 加 64 位小写十六进制随机数。未设置时所有查询返回 401",
         "pattern": "^wq_[0-9a-f]{64}$"
       }

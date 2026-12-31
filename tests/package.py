@@ -39,5 +39,5 @@ assert manifest["package"]["files"] == {source["main"]: hashlib.sha256(executabl
 assert list(manifest["contributes"]) == ["middleware"]
 middleware = manifest["contributes"]["middleware"]
 assert middleware["version"] == 6 and middleware["stages"] == ["http"]
-assert middleware["httpPaths"] == ["/v1/accounts/weekly-quota"]
+assert sorted(middleware["httpPaths"]) == ["/v1/account-groups/fast-mode", "/v1/accounts/weekly-quota"]
 print(f"Verified {archive}  {digest}")

@@ -1,5 +1,6 @@
-//! 注册唯一的 HTTP 入口，在读取进程内快照前逐次认证
+//! 注册周额度和分组策略的只读 HTTP 入口，在读取进程内快照前逐次认证
 
+mod groups;
 mod snapshot;
 #[cfg(test)]
 mod tests;
@@ -14,7 +15,8 @@ use gateway_plugin_sdk::{
 use subtle::ConstantTimeEq;
 use tokio::{sync::Mutex, time::Instant};
 
-const PATH: &str = "/v1/accounts/weekly-quota";
+const QUOTA_PATH: &str = "/v1/accounts/weekly-quota";
+const GROUPS_PATH: &str = "/v1/account-groups/fast-mode";
 const TTL: Duration = Duration::from_secs(5);
 
 struct ReadToken(String);
@@ -77,15 +79,17 @@ impl Cache {
 
 struct Endpoint {
     token: Option<ReadToken>,
-    cache: Cache,
+    quota: Cache,
+    groups: groups::Cache,
 }
 
 impl Endpoint {
     async fn handle(&self, call: HttpCall) -> Result<HttpResponse, PluginFault> {
         let req = call.request;
-        if req.uri.split('?').next() != Some(PATH) {
-            return call.next.run(req).await;
-        }
+        let path = match req.uri.split('?').next() {
+            Some(path @ (QUOTA_PATH | GROUPS_PATH)) => path,
+            _ => return call.next.run(req).await,
+        };
         if !self
             .token
             .as_ref()
@@ -96,10 +100,16 @@ impl Endpoint {
         if req.method != "GET" {
             return Ok(response(405, vec![]));
         }
-        let result = self
-            .cache
-            .get(async || snapshot::load(&call.host).await)
-            .await;
+        let result = if path == GROUPS_PATH {
+            let Some(revision) = call.settings_sources["config_revision"].as_u64() else {
+                return Ok(response(503, vec![]));
+            };
+            self.groups.get(&call.host, revision, req.timeout_ms).await
+        } else {
+            self.quota
+                .get(async || snapshot::load(&call.host).await)
+                .await
+        };
         Ok(match result {
             Ok(bytes) => response(200, bytes),
             Err(_) => response(503, vec![]),
@@ -135,7 +145,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     .await?;
     let endpoint = Arc::new(Endpoint {
         token: ReadToken::from_config(&session.handshake().configuration),
-        cache: Cache::default(),
+        quota: Cache::default(),
+        groups: groups::Cache::default(),
     });
     let plugin = PluginBuilder::from_json(include_bytes!("../plugin.json"))?
         .middleware(move |call: HttpCall| {
